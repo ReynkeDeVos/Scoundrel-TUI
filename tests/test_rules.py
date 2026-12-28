@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
-from pytest import MonkeyPatch, TempPathFactory, fixture, mark
+from pytest import MonkeyPatch, TempPathFactory, fixture, mark, raises
 from rich.console import Console, RenderableType
 from textual.geometry import Size
 from textual_image._terminal import CellSize
@@ -537,6 +537,57 @@ def test_status_row_renders_as_two_lines_when_images_are_off(monkeypatch: Monkey
     assert "20/20" in lines[1]
     assert "A♧K♧Q♧J♧" in lines[1]
     assert "A♤K♤Q♤J♤" in lines[2]
+
+
+def test_pictures_of_the_next_room_are_ready_before_it_opens(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("SCOUNDREL_IMAGE_MODE", "kitty")
+    monkeypatch.setattr(artwork, "ART_CACHE", tmp_path)
+    monkeypatch.setattr(tgp, "_send_tgp_message", lambda **_: None)
+    monkeypatch.setattr(tgp, "get_cell_size", lambda: CellSize(9, 18))
+    artwork._fitted_image_cached.cache_clear()
+    cached_terminal_image.cache_clear()
+
+    def monsters() -> set[str]:
+        return {path.name for path in tmp_path.glob("*clubs*.png")}
+
+    async def play() -> None:
+        app = ScoundrelApp()
+        app.state = GameState(
+            dungeon=[Card(Suit.CLUBS, value) for value in range(2, 14)],
+            room=[Card(Suit.HEARTS, value) for value in range(2, 6)],
+        )
+        async with app.run_test(size=(144, 40)) as pilot:
+            await pilot.press("enter")
+            async with asyncio.timeout(10):
+                while len(monsters()) < 4:
+                    await pilot.pause(0.05)
+            prepared = monsters()
+
+            app.state.avoid_room()
+            app.draw_board()
+            app.stop_preparing()
+            await pilot.pause()
+
+            assert app.state.room[0] == Card(Suit.CLUBS, 2)
+            assert len(prepared) == 4
+            assert monsters() == prepared
+
+    asyncio.run(play())
+
+
+def test_failed_picture_leaves_no_file_behind(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(artwork, "ART_CACHE", tmp_path)
+
+    def full_disk(_: Image.Image, target: Path, **__: object) -> None:
+        target.write_bytes(b"half")
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Image.Image, "save", full_disk)
+
+    with raises(OSError):
+        fitted_image(str(BARE_HANDS_IMAGE), 31, 17)
+
+    assert list(tmp_path.iterdir()) == []
 
 
 @mark.parametrize("size", [(80, 24), (100, 30), (124, 34)])

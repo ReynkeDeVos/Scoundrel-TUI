@@ -15,13 +15,17 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Vertical
 from textual.reactive import reactive
+from textual.timer import Timer
 from textual.widgets import Static
+from textual.worker import get_current_worker
 
 from scoundrel_tui.artwork import (
     BARE_HANDS_IMAGE,
+    StoredKittyImage,
     asset_for,
     card_art,
     card_image,
+    card_picture,
     card_spacer,
     trim_art_cache,
 )
@@ -67,6 +71,7 @@ CONFIRM_TEXT = "#c9a86a"
 NARROW_WIDTH = 124
 SHORT_LABELS_WIDTH = 108
 ROWS_AROUND_ROOM = 10
+PREPARE_DELAY = 0.1
 OVERLAY_MIN_WIDTH = 82
 OVERLAY_MIN_HEIGHT = 24
 OVERLAY_MAX_WIDTH = 100
@@ -167,6 +172,7 @@ class ScoundrelApp(App[None]):
         self.welcome_message = random.choice(WELCOME_MESSAGES)
         self.overlay_images: dict[str, Path] = {}
         self.overlay_flavors: dict[str, str] = {}
+        self.prepare_timer: Timer | None = None
         self.set_overlay("welcome")
 
     def compose(self) -> ComposeResult:
@@ -293,6 +299,7 @@ class ScoundrelApp(App[None]):
 
     def refresh_board(self) -> None:
         if self.state.game_over:
+            self.stop_preparing()
             self.set_overlay("win" if self.state.won else "death")
         # An overlay covers the whole screen, so nothing of the board can be seen behind it.
         if not self.overlay:
@@ -304,6 +311,30 @@ class ScoundrelApp(App[None]):
         self.query_one("#room", Static).update(self.render_room())
         self.query_one("#message", Static).update(self.render_message())
         self.query_one("#footer", Static).update(self.render_footer())
+        # Wait for a short pause, so that resizing the window does not prepare every size on the way.
+        self.stop_preparing()
+        self.prepare_timer = self.set_timer(PREPARE_DELAY, self.prepare_next_room)
+
+    def stop_preparing(self) -> None:
+        if self.prepare_timer:
+            self.prepare_timer.stop()
+        self.workers.cancel_group(self, "prepare")
+
+    def prepare_next_room(self) -> None:
+        """Make the pictures of the next cards in the background, so that a new room appears at once."""
+        _, _, width, height = self.card_dimensions()
+        cards = [(card, asset_for(card, pixel=self.pixel_art)) for card in self.state.dungeon[:4]]
+
+        def prepare() -> None:
+            worker = get_current_worker()
+            for card, path in cards:
+                if worker.is_cancelled:
+                    return
+                picture = card_picture(card, path, width, height)
+                if isinstance(picture, StoredKittyImage):
+                    picture.prepare()
+
+        self.run_worker(prepare, group="prepare", thread=True, exit_on_error=False)
 
     def refresh_overlay(self) -> None:
         host = self.query_one("#overlay-host", Container)

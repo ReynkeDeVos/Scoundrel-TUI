@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from base64 import b64encode
 from contextlib import suppress
 from functools import lru_cache
@@ -141,9 +142,13 @@ def _fitted_image_cached(
     if resized_id:
         canvas = canvas.resize(output_size)
     # The file is sent to the terminal as it is, so a half-written one must never get the final name.
-    partial = target.with_name(f"{target.name}.{os.getpid()}.tmp")
-    canvas.save(partial, format="PNG", compress_level=2)
-    partial.replace(target)
+    partial = target.with_name(f"{target.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        canvas.save(partial, format="PNG", compress_level=2)
+        partial.replace(target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     return target
 
 
@@ -172,15 +177,21 @@ class StoredKittyImage(tgp.Image):
         self._fit_size = fit_size
         self._content_scale = content_scale
 
-    def _send_image_to_terminal(self, width: int, height: int) -> None:
-        stored = fitted_image(
+    def prepare(self) -> None:
+        """Store the PNG file now, so that the first drawing only has to send it."""
+        self._stored_file(*self._render_size.get_pixel_size(0, 0, tgp.get_cell_size()))
+
+    def _stored_file(self, width: int, height: int) -> Path:
+        return fitted_image(
             self._path,
             *self._fit_size,
             self._content_scale,
             sharp=is_pixel_asset(Path(self._path)),
             output_size=(width, height),
         )
-        payload = b64encode(stored.read_bytes()).decode("ascii")
+
+    def _send_image_to_terminal(self, width: int, height: int) -> None:
+        payload = b64encode(self._stored_file(width, height).read_bytes()).decode("ascii")
         self.terminal_image_id = next(tgp.Image._image_id_counter)
         for start in range(0, len(payload), 4096):
             more = start + 4096 < len(payload)
@@ -228,10 +239,14 @@ def card_spacer(width: int, height: int) -> RenderableType:
     return Align.center(Text(" " * width), vertical="middle", width=width, height=height)
 
 
-def card_art(card: Card, path: Path | None, width: int, height: int) -> RenderableType:
+def card_picture(card: Card, path: Path | None, width: int, height: int) -> RenderableType:
     content_scale = 1.0 if card.kind == "Monster" else ITEM_CARD_ART_SCALE
+    return card_image(path, width=width, height=height, content_scale=content_scale)
+
+
+def card_art(card: Card, path: Path | None, width: int, height: int) -> RenderableType:
     return Align.center(
-        card_image(path, width=width, height=height, content_scale=content_scale),
+        card_picture(card, path, width, height),
         vertical="middle",
         width=width,
         height=height,
