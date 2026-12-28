@@ -1,3 +1,5 @@
+from base64 import b64decode
+from io import BytesIO
 from pathlib import Path
 from typing import cast
 
@@ -8,8 +10,10 @@ from rich.console import Console, Group, RenderableType
 from rich.panel import Panel
 from rich.text import Text
 from textual.geometry import Size
+from textual_image._terminal import CellSize
 from textual_image.renderable import tgp
 
+from scoundrel_tui import artwork
 from scoundrel_tui.app import (
     Card,
     BARE_HANDS_IMAGE,
@@ -208,6 +212,32 @@ def test_terminal_images_are_reused_between_room_renders(monkeypatch: MonkeyPatc
 
     assert first_render_calls > 0
     assert second_render_calls == 0
+
+
+def test_stored_picture_is_sent_without_compressing_it_again(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("SCOUNDREL_IMAGE_MODE", "kitty")
+    monkeypatch.setattr(artwork, "ART_CACHE", tmp_path)
+    # Without the in-memory cache the second picture has to come from the disk, as in a new run of the game.
+    monkeypatch.setattr(artwork, "_fitted_image_cached", artwork._fitted_image_cached.__wrapped__)
+    monkeypatch.setattr(tgp, "get_cell_size", lambda: CellSize(9, 18))
+    payloads: list[str] = []
+    monkeypatch.setattr(tgp, "_send_tgp_message", lambda **kwargs: payloads.append(kwargs.get("payload") or ""))
+
+    def sent_picture() -> bytes:
+        cached_terminal_image.cache_clear()
+        payloads.clear()
+        Console(width=80).print(artwork.card_image(WEAPON_IMAGES[2], width=20, height=10))
+        return b64decode("".join(payloads))
+
+    first = sent_picture()
+    with Image.open(BytesIO(first)) as image:
+        assert image.size == (20 * 9, 10 * 18)
+
+    def no_compressing(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the stored picture was compressed again")
+
+    monkeypatch.setattr(Image.Image, "save", no_compressing)
+    assert sent_picture() == first
 
 
 def test_pixel_art_assets_are_mapped_by_value() -> None:
