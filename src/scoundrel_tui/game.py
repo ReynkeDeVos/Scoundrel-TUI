@@ -109,8 +109,6 @@ class GameState:
         self.turn_taken = 0
         self.used_potion = False
         self.pending_monster_slot = None
-        if not any(self.room) and not self.dungeon:
-            self.finish(True)
         self.normalize_selection()
 
     def normalize_selection(self) -> None:
@@ -121,15 +119,16 @@ class GameState:
                 self.selected_slot = index
                 return
 
+    @property
+    def can_avoid(self) -> bool:
+        return not self.avoided_last_room and self.turn_taken == 0 and all(self.room)
+
     def avoid_room(self) -> bool:
         self.confirm_new_game = False
         self.confirm_quit = False
-        if self.avoided_last_room or self.turn_taken or self.pending_monster_slot is not None:
+        if not self.can_avoid:
             return False
-        cards = [card for card in self.room if card is not None]
-        if len(cards) < 4:
-            return False
-        self.dungeon.extend(cards)
+        self.dungeon.extend(card for card in self.room if card is not None)
         self.room = [None, None, None, None]
         self.avoided_last_room = True
         self.log.append("You slip past the room. It sinks to the bottom of the dungeon.")
@@ -189,11 +188,13 @@ class GameState:
             return
         self.turn_taken += 1
         self.avoided_last_room = False
-        if self.turn_taken >= 3 or sum(card is not None for card in self.room) <= 1:
-            self.log.append("The last card remains in place as the room fills up again.")
-            self.fill_room()
-        elif not any(self.room) and not self.dungeon:
+        if not any(self.room) and not self.dungeon:
             self.finish(True)
+        elif self.turn_taken >= 3:
+            # Only three cards end a turn: in the last room of two, a second potion must not heal.
+            if self.dungeon:
+                self.log[-1] += " The room fills up again."
+            self.fill_room()
 
     def can_use_weapon(self, monster: Card) -> bool:
         if self.weapon is None:

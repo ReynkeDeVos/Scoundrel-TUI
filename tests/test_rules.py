@@ -695,3 +695,98 @@ def test_zero_damage_weapon_preview_only_marks_barehand_position() -> None:
     styles = {span.style for span in line.spans}
     assert "bold #f1e5c8" in styles
     assert "#71d083" in styles
+
+
+def test_second_potion_does_not_heal_in_the_last_room() -> None:
+    state = GameState(dungeon=[], room=[Card(Suit.HEARTS, 5), Card(Suit.HEARTS, 6), None, None], health=5)
+
+    state.take_slot(0)
+    state.take_slot(1)
+
+    assert state.health == 10
+    assert state.won
+    assert state.score == 10
+
+
+def test_last_potion_scores_at_full_health_even_if_it_does_not_heal() -> None:
+    # The rule sheet only asks for 20 life and a potion as the last card.
+    state = GameState(room=[Card(Suit.HEARTS, 5), Card(Suit.HEARTS, 6), None, None], health=15)
+
+    state.take_slot(0)
+    state.take_slot(1)
+
+    assert state.health == 20
+    assert state.score == 26
+
+
+def test_last_card_starts_a_new_turn_after_three_cards() -> None:
+    state = GameState(
+        dungeon=[Card(Suit.CLUBS, 2), Card(Suit.CLUBS, 3), Card(Suit.CLUBS, 4)],
+        room=[Card(Suit.HEARTS, 2), Card(Suit.DIAMONDS, 9), Card(Suit.DIAMONDS, 10), Card(Suit.HEARTS, 3)],
+        health=10,
+    )
+
+    for slot in range(3):
+        state.take_slot(slot)
+    state.take_slot(3)
+
+    assert state.health == 15
+
+
+def test_avoiding_needs_a_full_untouched_room() -> None:
+    app = ScoundrelApp()
+    app.state = GameState(room=[Card(Suit.HEARTS, 5), Card(Suit.HEARTS, 6), None, None])
+    console = Console(width=200, record=True)
+
+    console.print(app.render_footer())
+    assert "avoid:locked" in console.export_text()
+    assert not app.state.avoid_room()
+
+    app.state = GameState(room=[Card(Suit.HEARTS, value) for value in (5, 6, 7, 8)])
+    console.print(app.render_footer())
+    assert "avoid:open" in console.export_text()
+    assert app.state.avoid_room()
+
+
+def test_result_of_the_third_card_stays_visible() -> None:
+    app = ScoundrelApp()
+    app.state = GameState(
+        dungeon=[Card(Suit.CLUBS, 2), Card(Suit.CLUBS, 3), Card(Suit.CLUBS, 4)],
+        room=[Card(Suit.DIAMONDS, 2), Card(Suit.DIAMONDS, 3), Card(Suit.HEARTS, 6), Card(Suit.HEARTS, 3)],
+        health=10,
+    )
+    for slot in range(3):
+        app.state.take_slot(slot)
+    console = Console(width=200, record=True)
+
+    console.print(app.render_message())
+    rendered = console.export_text()
+
+    assert "6♥ restores 6 health." in rendered
+    assert "The room fills up again." in rendered
+
+
+def test_cancelled_confirmations_disappear() -> None:
+    app = ScoundrelApp()
+    app.set_overlay(None)
+    app.refresh_board = lambda: None
+    app.refresh_selection = lambda: None
+    console = Console(width=200, record=True)
+
+    for ask in (app.request_quit, app.action_new_game):
+        ask()
+        console.print(app.render_message())
+        assert "again to" in console.export_text()
+        app.action_move(1)
+        console.print(app.render_message())
+        assert "again to" not in console.export_text()
+
+
+def test_n_on_the_welcome_screen_starts_a_game() -> None:
+    app = ScoundrelApp()
+    app.refresh_board = lambda: None
+
+    app.action_new_game()
+
+    assert app.overlay is None
+    assert not app.state.confirm_new_game
