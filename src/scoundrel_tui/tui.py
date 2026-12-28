@@ -23,6 +23,7 @@ from scoundrel_tui.artwork import (
     card_art,
     card_image,
     card_spacer,
+    trim_art_cache,
 )
 from scoundrel_tui.config import (
     DEFAULT_WIN_FLAVOR_TEXTS,
@@ -807,6 +808,7 @@ class ScoundrelApp(App[None]):
 
 
 def main() -> None:
+    trim_art_cache()
     ScoundrelApp().run()
 
 

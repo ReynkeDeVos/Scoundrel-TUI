@@ -1,9 +1,10 @@
+import os
 from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
-from pytest import MonkeyPatch
+from pytest import MonkeyPatch, TempPathFactory, fixture
 from rich.console import Console, RenderableType
 from textual.geometry import Size
 from textual_image._terminal import CellSize
@@ -32,6 +33,11 @@ from scoundrel_tui.config import (
 )
 from scoundrel_tui.game import Card, GameState, Suit
 from scoundrel_tui.tui import ScoundrelApp
+
+
+@fixture(autouse=True, scope="session")
+def temporary_art_cache(tmp_path_factory: TempPathFactory) -> None:
+    artwork.ART_CACHE = tmp_path_factory.mktemp("art")
 
 
 def required_asset(card: Card, *, pixel: bool = False) -> Path:
@@ -201,6 +207,19 @@ def test_stored_picture_is_sent_without_compressing_it_again(monkeypatch: Monkey
 
     monkeypatch.setattr(Image.Image, "save", no_compressing)
     assert sent_picture() == first
+
+
+def test_art_cache_drops_the_pictures_unused_for_longest(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(artwork, "ART_CACHE", tmp_path)
+    monkeypatch.setattr(artwork, "ART_CACHE_MAX_BYTES", 250)
+    (tmp_path / "gone.png").symlink_to("missing")
+    for age, name in enumerate(["new.png", "used.png", "old.png", "notes.txt"]):
+        (tmp_path / name).write_bytes(b"x" * 100)
+        os.utime(tmp_path / name, (1000 - age, 1000 - age))
+
+    artwork.trim_art_cache()
+
+    assert {path.name for path in tmp_path.iterdir()} == {"gone.png", "new.png", "used.png", "notes.txt"}
 
 
 def test_pixel_art_assets_are_mapped_by_value() -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from base64 import b64encode
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,11 +14,11 @@ from textual_image.renderable import halfcell, sixel, tgp
 
 from scoundrel_tui.config import (
     ART_CACHE,
+    ART_CACHE_MAX_BYTES,
     ASSET_ROOT,
     DEFAULT_IMAGE_CELL_HEIGHT_PX,
     DEFAULT_IMAGE_CELL_WIDTH_PX,
     ITEM_CARD_ART_SCALE,
-    ROOT,
 )
 from scoundrel_tui.game import Card, Suit
 
@@ -118,12 +119,15 @@ def _fitted_image_cached(
     source_mtime_ns: int,
 ) -> Path:
     source = Path(path)
-    source_id = str(source.relative_to(ROOT) if source.is_relative_to(ROOT) else source).replace("/", "__")
+    source_id = "__".join(source.relative_to(ASSET_ROOT).parts)
     resample_id = "nearest" if sharp_id else "smooth"
     resized_id = "" if output_size == (width_px, height_px) else f"-to{output_size[0]}x{output_size[1]}"
     target = ART_CACHE / f"{source_id}-{width_px}x{height_px}-s{scale_id}-{resample_id}{resized_id}.png"
-    if target.exists() and target.stat().st_mtime >= source.stat().st_mtime:
-        return target
+    # Another running game may trim the cache at any moment, so the file can vanish in between.
+    with suppress(FileNotFoundError):
+        if target.stat().st_mtime >= source.stat().st_mtime:
+            os.utime(target)  # trim_art_cache removes what was not used for the longest time
+            return target
     target.parent.mkdir(parents=True, exist_ok=True)
     content_scale = scale_id / 100
     resample = Image.Resampling.NEAREST if sharp_id else Image.Resampling.LANCZOS
@@ -141,6 +145,21 @@ def _fitted_image_cached(
     canvas.save(partial, format="PNG", compress_level=2)
     partial.replace(target)
     return target
+
+
+def trim_art_cache() -> None:
+    """Every window size stores its own pictures; keep the recently used ones within the limit."""
+    pictures = []
+    for path in ART_CACHE.glob("*.png"):
+        with suppress(OSError):
+            stat = path.stat(follow_symlinks=False)
+            pictures.append((stat.st_mtime, stat.st_size, path))
+    used = 0
+    for _, size, path in sorted(pictures, reverse=True):
+        used += size
+        if used > ART_CACHE_MAX_BYTES:
+            with suppress(OSError):
+                path.unlink()
 
 
 class StoredKittyImage(tgp.Image):
