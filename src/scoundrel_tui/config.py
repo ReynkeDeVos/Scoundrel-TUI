@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-ASSET_ROOT = ROOT / "assets" / "scoundrel"
+ASSET_ROOT = Path(__file__).resolve().parent / "assets"
 MAX_HEALTH = 20
-ART_CACHE = ROOT / ".cache" / "scoundrel-art"
+CACHE_HOME = Path(os.environ.get("XDG_CACHE_HOME", ""))
+ART_CACHE = (CACHE_HOME if CACHE_HOME.is_absolute() else Path.home() / ".cache") / "scoundrel-tui"
+ART_CACHE_MAX_BYTES = 200_000_000
 DEFAULT_IMAGE_CELL_WIDTH_PX = 10
 DEFAULT_IMAGE_CELL_HEIGHT_PX = 20
 ITEM_CARD_ART_SCALE = 0.375

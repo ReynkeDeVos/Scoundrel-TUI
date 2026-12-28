@@ -1,0 +1,36 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run --locked pytest -q
+      - name: Start the game from the built package
+        run: |
+          uv build --wheel
+          cd "$RUNNER_TEMP"
+          uv run --no-project --isolated --python 3.14 --with "$(ls "$GITHUB_WORKSPACE"/dist/*.whl)" python - <<'PY'
+          import asyncio
+          from scoundrel_tui.tui import ScoundrelApp
+
+          async def start() -> None:
+              app = ScoundrelApp()
+              async with app.run_test(size=(160, 48)) as pilot:
+                  await pilot.press("enter", "1")
+                  assert app.overlay is None
+
+          asyncio.run(start())
+          PY
