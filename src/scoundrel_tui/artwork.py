@@ -22,40 +22,6 @@ from scoundrel_tui.config import (
 from scoundrel_tui.game import Card, Suit
 
 
-_TGP_MESSAGE_START = "\x1b_G"
-_TGP_MESSAGE_END = "\x1b\\"
-_tmux_tgp_patched = False
-
-
-def enable_tmux_tgp_passthrough() -> None:
-    global _tmux_tgp_patched
-
-    if not os.environ.get("TMUX") or _tmux_tgp_patched:
-        return
-
-    def send_tgp_message_tmux(*, payload: str | None = None, **kwargs: int | str | None) -> None:
-        import sys
-
-        if not sys.__stdout__:
-            raise RuntimeError("sys.__stdout__ is None")
-
-        parts = [
-            _TGP_MESSAGE_START,
-            ",".join(f"{k}={v}" for k, v in kwargs.items() if v is not None),
-            f";{payload}" if payload else "",
-            _TGP_MESSAGE_END,
-        ]
-        sequence = "".join(parts).replace("\x1b", "\x1b\x1b")
-        sys.__stdout__.write(f"\x1bPtmux;\x1b{sequence}\x1b\\")
-        sys.__stdout__.flush()
-
-    setattr(tgp, "_send_tgp_message", send_tgp_message_tmux)
-    _tmux_tgp_patched = True
-
-
-enable_tmux_tgp_passthrough()
-
-
 def card_asset_map(folder: Path, values: range) -> dict[int, Path]:
     mapped: dict[int, Path] = {}
     for value in values:
@@ -96,13 +62,11 @@ BARE_HANDS_IMAGE = WEAPON_ASSET_FOLDER / "00-fist-human.avif"
 
 def asset_for(card: Card, *, pixel: bool = False) -> Path | None:
     if card.kind == "Monster":
-        portraits = PIXEL_MONSTER_PORTRAITS if pixel else MONSTER_PORTRAITS
-        fallback = MONSTER_PORTRAITS[card.suit].get(card.value)
-        path = portraits[card.suit].get(card.value, fallback)
+        path = (PIXEL_MONSTER_PORTRAITS if pixel else MONSTER_PORTRAITS)[card.suit].get(card.value)
     elif card.kind == "Weapon":
-        path = (PIXEL_WEAPON_IMAGES if pixel else WEAPON_IMAGES).get(card.value, WEAPON_IMAGES.get(card.value))
+        path = (PIXEL_WEAPON_IMAGES if pixel else WEAPON_IMAGES).get(card.value)
     else:
-        path = (PIXEL_POTION_IMAGES if pixel else POTION_IMAGES).get(card.value, POTION_IMAGES.get(card.value))
+        path = (PIXEL_POTION_IMAGES if pixel else POTION_IMAGES).get(card.value)
     return path if path and path.exists() else None
 
 
@@ -241,26 +205,8 @@ def cached_terminal_image(
     return halfcell.Image(fitted, width=width, height=height)
 
 
-def transparent_image(width: int, height: int) -> Path:
-    cell_width_px, cell_height_px = image_cell_pixels()
-    pixel_width = max(1, width * cell_width_px)
-    pixel_height = max(1, height * cell_height_px)
-    target = ART_CACHE / f"transparent-{pixel_width}x{pixel_height}.png"
-    if not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGBA", (pixel_width, pixel_height), (0, 0, 0, 0)).save(target)
-    return target
-
-
 def card_spacer(width: int, height: int) -> RenderableType:
-    if image_mode() == "off":
-        return Align.center(Text(""), width=width, height=height)
-    return Align.center(
-        card_image(transparent_image(width, height), width=width, height=height),
-        vertical="middle",
-        width=width,
-        height=height,
-    )
+    return Align.center(Text(" " * width), vertical="middle", width=width, height=height)
 
 
 def card_art(card: Card, path: Path | None, width: int, height: int) -> RenderableType:
@@ -271,32 +217,3 @@ def card_art(card: Card, path: Path | None, width: int, height: int) -> Renderab
         width=width,
         height=height,
     )
-
-
-__all__ = [
-    "BARE_HANDS_IMAGE",
-    "CLUBS_ASSET_FOLDER",
-    "MONSTER_PORTRAITS",
-    "PIXEL_MONSTER_PORTRAITS",
-    "PIXEL_POTION_IMAGES",
-    "PIXEL_WEAPON_IMAGES",
-    "POTION_ASSET_FOLDER",
-    "POTION_IMAGES",
-    "SPADES_ASSET_FOLDER",
-    "WEAPON_ASSET_FOLDER",
-    "WEAPON_IMAGES",
-    "asset_for",
-    "cached_terminal_image",
-    "card_art",
-    "card_asset_map",
-    "card_image",
-    "card_spacer",
-    "enable_tmux_tgp_passthrough",
-    "env_int",
-    "fitted_image",
-    "image_cell_pixels",
-    "image_mode",
-    "is_pixel_asset",
-    "pixel_folder",
-    "transparent_image",
-]

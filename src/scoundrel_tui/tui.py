@@ -37,8 +37,6 @@ from scoundrel_tui.config import (
 )
 from scoundrel_tui.game import Card, GameState, Suit
 
-__all__ = ["ScoundrelApp", "main"]
-
 DUNGEON_BLACK = "#070909"
 PARCHMENT_TEXT = "#d8cdb9"
 PARCHMENT_BRIGHT = "#f1e5c8"
@@ -48,13 +46,11 @@ ASH_LOG = "#9f9688"
 EMBER_GOLD = "#f8d27d"
 BRASS_BORDER = "#b8a06d"
 COPPER_LABEL = "#9e8454"
-DULL_COPPER = "#604c37"
 MONSTER_RED = "#f05d4f"
 LETHAL_RED = "#ff3b30"
 WARNING_RED = "#d9695d"
 WEAPON_BLUE = "#74b7e8"
 WEAPON_FOCUS_BLUE = "#95c7ff"
-WEAPON_BORDER_BLUE = "#5aa6d6"
 POTION_GREEN = "#71d083"
 WIN_GREEN = "#8df59b"
 POTION_PREVIEW_GREEN = "#b8ff7a"
@@ -213,7 +209,7 @@ class ScoundrelApp(App[None]):
             if cards[index] is not None:
                 self.state.selected_slot = index
                 break
-        self.refresh_selection()
+        self.refresh_board()
 
     def action_take_selected(self) -> None:
         if self.overlay == "welcome":
@@ -239,16 +235,12 @@ class ScoundrelApp(App[None]):
             return
         self.state.confirm_new_game = False
         self.state.confirm_quit = False
-        slot = self.state.pending_monster_slot
-        if slot is None:
-            selected = self.state.selected_slot
-            card = self.state.room[selected]
-            if card and card.kind == "Monster" and self.state.can_use_weapon(card):
-                self.state.resolve_slot(selected, use_weapon=True)
-            else:
-                self.state.log.append("Select a monster your weapon can fight.")
+        selected = self.state.selected_slot
+        card = self.state.room[selected]
+        if card and card.kind == "Monster" and self.state.can_use_weapon(card):
+            self.state.resolve_slot(selected, use_weapon=True)
         else:
-            self.state.resolve_slot(slot, use_weapon=True)
+            self.state.log.append("Select a monster your weapon can fight.")
         self.refresh_board()
 
     def action_barehanded(self) -> None:
@@ -256,16 +248,12 @@ class ScoundrelApp(App[None]):
             return
         self.state.confirm_new_game = False
         self.state.confirm_quit = False
-        slot = self.state.pending_monster_slot
-        if slot is None:
-            selected = self.state.selected_slot
-            card = self.state.room[selected]
-            if card and card.kind == "Monster":
-                self.state.resolve_slot(selected, use_weapon=False)
-            else:
-                self.state.log.append("Select a monster to fight barehanded.")
+        selected = self.state.selected_slot
+        card = self.state.room[selected]
+        if card and card.kind == "Monster":
+            self.state.resolve_slot(selected, use_weapon=False)
         else:
-            self.state.resolve_slot(slot, use_weapon=False)
+            self.state.log.append("Select a monster to fight barehanded.")
         self.refresh_board()
 
     def action_avoid(self) -> None:
@@ -293,14 +281,6 @@ class ScoundrelApp(App[None]):
         self.state.confirm_quit = True
         self.refresh_board()
 
-    def on_key(self, event: events.Key) -> None:
-        if event.key == "escape" and self.state.pending_monster_slot is not None:
-            self.state.confirm_new_game = False
-            self.state.confirm_quit = False
-            self.state.pending_monster_slot = None
-            self.state.log.append("You steady yourself and reconsider the room.")
-            self.refresh_selection()
-
     def refresh_board(self) -> None:
         if self.state.game_over:
             self.set_overlay("win" if self.state.won else "death")
@@ -314,10 +294,6 @@ class ScoundrelApp(App[None]):
         self.query_one("#room", Static).update(self.render_room())
         self.query_one("#message", Static).update(self.render_message())
         self.query_one("#footer", Static).update(self.render_footer())
-
-    def refresh_selection(self) -> None:
-        self.draw_board()
-        self.refresh_overlay()
 
     def refresh_overlay(self) -> None:
         host = self.query_one("#overlay-host", Container)
@@ -333,14 +309,14 @@ class ScoundrelApp(App[None]):
         overlay.update(self.render_overlay(self.overlay))
 
     def render_overlay(self, kind: str) -> RenderableType:
-        title, kicker, message, metric, action, border, title_style = self.overlay_copy(kind)
+        title, kicker, message, metric, border, title_style = self.overlay_copy(kind)
         image = self.overlay_image(kind)
         image_width, image_height = self.overlay_image_size(image)
         footer: list[RenderableType] = [Align.center(Text(message, style=PARCHMENT_MUTED, justify="center")), Text("")]
         if metric:
             footer.append(Align.center(Text(metric, style=f"bold {EMBER_GOLD}", justify="center")))
             footer.append(Text(""))
-        footer.append(Align.center(self.overlay_action_text(action)))
+        footer.append(Align.center(self.overlay_action_text(kind)))
 
         body = Group(
             Text(""),
@@ -364,19 +340,11 @@ class ScoundrelApp(App[None]):
             return []
         return [Align.center(Text(kicker, style=ASH_LABEL))]
 
-    def overlay_action_text(self, action: str) -> Text:
-        if action.startswith("[Enter]"):
-            return Text.assemble(
-                ("[Enter]", COPPER_LABEL),
-                (" begin   ", QUIET_TEXT),
-                ("[Q]", COPPER_LABEL),
-                (" quit", QUIET_TEXT),
-                no_wrap=True,
-                overflow="ellipsis",
-            )
+    def overlay_action_text(self, kind: str) -> Text:
+        key, action = ("[Enter]", "begin") if kind == "welcome" else ("[N]", "new run")
         return Text.assemble(
-            ("[N]", COPPER_LABEL),
-            (" new run   ", QUIET_TEXT),
+            (key, COPPER_LABEL),
+            (f" {action}   ", QUIET_TEXT),
             ("[Q]", COPPER_LABEL),
             (" quit", QUIET_TEXT),
             no_wrap=True,
@@ -388,14 +356,13 @@ class ScoundrelApp(App[None]):
         height = min(OVERLAY_MAX_HEIGHT, max(OVERLAY_MIN_HEIGHT, self.size.height - OVERLAY_VERTICAL_GUTTER))
         return width, height
 
-    def overlay_copy(self, kind: str) -> tuple[str, str, str, str, str, str, str]:
+    def overlay_copy(self, kind: str) -> tuple[str, str, str, str, str, str]:
         if kind == "welcome":
             return (
                 "WELCOME TO THE DUNGEON",
                 "Scoundrel",
                 self.welcome_message,
                 "",
-                "[Enter] begin   [Q] quit",
                 BRASS_BORDER,
                 f"bold {PARCHMENT_BRIGHT}",
             )
@@ -405,7 +372,6 @@ class ScoundrelApp(App[None]):
                 "",
                 f"The Orb is yours. {self.win_flavor_text()}",
                 f"SCORE {self.state.score}",
-                "[N] new run   [Q] quit",
                 POTION_GREEN,
                 f"bold {WIN_GREEN}",
             )
@@ -414,7 +380,6 @@ class ScoundrelApp(App[None]):
             "",
             "The dungeon keeps its debt. Remaining monsters are counted against you.",
             f"FINAL SCORE {self.state.score}",
-            "[N] new run   [Q] quit",
             MONSTER_RED,
             f"bold {MONSTER_RED}",
         )
@@ -466,9 +431,6 @@ class ScoundrelApp(App[None]):
             return round(image_height * 1.6), image_height
         return landscape_width, image_height
 
-    def death_overlay_image(self) -> Path:
-        return self.overlay_image("death")
-
     def render_status(self) -> RenderableType:
         table = Table.grid(expand=False, padding=(0, 6))
         for _ in range(4):
@@ -507,11 +469,9 @@ class ScoundrelApp(App[None]):
 
     def health_status_value(self) -> Text:
         health = max(0, self.state.health)
-        style = self.health_style(health)
-        value_style = style if style.startswith("bold") else f"bold {style}"
         return Text.assemble(
-            (f"{health:>2}/{MAX_HEALTH} ", value_style),
-            self.health_bar(health, width=MAX_HEALTH),
+            (f"{health:>2}/{MAX_HEALTH} ", f"bold {self.health_style(health)}"),
+            self.health_bar(health),
             no_wrap=True,
             overflow="ellipsis",
         )
@@ -520,8 +480,7 @@ class ScoundrelApp(App[None]):
         return Text(label, style=f"bold {ASH_LABEL}", no_wrap=True, overflow="ellipsis")
 
     def status_value(self, value: str, value_style: str) -> Text:
-        style = value_style if value_style.startswith("bold") else f"bold {value_style}"
-        return Text(value, style=style, no_wrap=True, overflow="ellipsis")
+        return Text(value, style=f"bold {value_style}", no_wrap=True, overflow="ellipsis")
 
     def strong_kills_status_value(self) -> RenderableType:
         slain = self.strong_monsters_killed()
@@ -531,10 +490,8 @@ class ScoundrelApp(App[None]):
         table.add_row(self.strong_kill_row(slain, suit=Suit.SPADES))
         return table
 
-    def strong_kill_row(self, slain: list[Card], *, suit: Suit, prefix: str = "") -> Text:
+    def strong_kill_row(self, slain: list[Card], *, suit: Suit) -> Text:
         symbols: list[tuple[str, str]] = []
-        if prefix:
-            symbols.append((prefix, f"bold {PARCHMENT_TEXT}"))
         slain_values = {card.value for card in slain if card.suit == suit}
         for value in (14, 13, 12, 11):
             card = Card(suit, value)
@@ -584,15 +541,6 @@ class ScoundrelApp(App[None]):
             return "broken"
         return f"next ≤ {allowed}"
 
-    def render_health(self) -> RenderableType:
-        health = max(0, self.state.health)
-        style = self.health_style(health)
-        body = Group(
-            Text(""),
-            Align.center(Text.assemble((f"{health:>2}/{MAX_HEALTH}  ", style), self.health_bar(health, width=36))),
-        )
-        return Panel(body, title="VITALS", border_style=style)
-
     def health_style(self, health: int) -> str:
         if health > 10:
             return POTION_GREEN
@@ -600,16 +548,15 @@ class ScoundrelApp(App[None]):
             return "#f8b65a"
         return f"bold {MONSTER_RED}"
 
-    def health_bar(self, health: int, width: int = MAX_HEALTH) -> Text:
+    def health_bar(self, health: int) -> Text:
         current = max(0, min(MAX_HEALTH, health))
         default_target, bare_target, potion_target = self.health_preview_targets()
         bar = Text()
-        for cell in range(width):
-            index = min(MAX_HEALTH, (cell * MAX_HEALTH) // width + 1)
+        for index in range(1, MAX_HEALTH + 1):
             if potion_target is not None and current < index <= potion_target:
                 bar.append("▌", style=f"bold {POTION_PREVIEW_GREEN}")
             elif index <= current:
-                if bare_target is not None and self.health_index_starts_here(cell, bare_target + 1, width):
+                if bare_target is not None and index == bare_target + 1:
                     bar.append("▏", style=f"bold {PARCHMENT_BRIGHT}")
                 elif default_target is not None and index > default_target:
                     bar.append("▌", style=f"bold {DANGER_ORANGE}")
@@ -618,11 +565,6 @@ class ScoundrelApp(App[None]):
             else:
                 bar.append("░", style="#3a3129")
         return bar
-
-    def health_index_starts_here(self, cell: int, index: int, width: int) -> bool:
-        if index < 1 or index > MAX_HEALTH:
-            return False
-        return (cell * MAX_HEALTH) // width + 1 == index and (cell == 0 or ((cell - 1) * MAX_HEALTH) // width + 1 < index)
 
     def health_preview_targets(self) -> tuple[int | None, int | None, int | None]:
         card = self.state.room[self.state.selected_slot]
@@ -633,41 +575,11 @@ class ScoundrelApp(App[None]):
                 return None, None, None
             return None, None, min(MAX_HEALTH, self.state.health + card.value)
         if card.kind == "Monster" and self.state.can_use_weapon(card) and self.state.weapon:
-            weapon_damage = max(0, card.value - self.state.weapon.value)
-            return max(0, self.state.health - weapon_damage), max(0, self.state.health - card.value), None
+            damage = self.default_card_damage(card)
+            return max(0, self.state.health - damage), max(0, self.state.health - card.value), None
         if card.kind == "Monster":
             return max(0, self.state.health - card.value), None, None
         return None, None, None
-
-    def render_weapon(self) -> RenderableType:
-        table = Table.grid(expand=True)
-        table.add_column(ratio=1)
-        table.add_column(ratio=1)
-        card = self.state.weapon
-        if not card:
-            bare_art = Text("No weapon equipped", style="#604c37") if self.pixel_art else card_image(BARE_HANDS_IMAGE if BARE_HANDS_IMAGE.exists() else None, width=12, height=8)
-            weapon_body = Group(
-                Text("Bare hands  damage 0", style="#8e7151"),
-                bare_art,
-            )
-            border = "#604c37"
-        else:
-            limit_damage = self.state.weapon_stack[-1].value - 1 if self.state.weapon_stack else card.value
-            effective_damage = min(card.value, limit_damage)
-            weapon_body = Group(
-                Text(f"{card.title}  damage {effective_damage}", style="bold #95c7ff"),
-                card_image(asset_for(card, pixel=self.pixel_art), width=12, height=8),
-            )
-            border = "#5aa6d6"
-        rows: list[RenderableType] = []
-        for monster in self.state.weapon_stack[-6:]:
-            rows.append(Text(f"{monster.title:<3} slain value {monster.value}", style="#d9a15c"))
-        if not rows:
-            rows.append(Text("No monsters on the blade.", style="#8e7151"))
-        limit = "Any monster" if not self.state.weapon_stack else f"Next must be ≤ {self.state.weapon_stack[-1].value - 1}"
-        stack_body = Group(Text(limit, style="#f8d27d"), *rows)
-        table.add_row(weapon_body, stack_body)
-        return Panel(table, title="WEAPON", border_style=border)
 
     def render_room(self) -> RenderableType:
         card_width, _, _, _ = self.card_dimensions()
@@ -705,7 +617,6 @@ class ScoundrelApp(App[None]):
         return max(96, outer_width - 2), max(26, self.size.height - 10)
 
     def card_panel(self, index: int, card: Card | None, *, selected: bool = False) -> RenderableType:
-        pending = index == self.state.pending_monster_slot
         card_width, card_height, image_width, image_height = self.card_dimensions()
         if card is None:
             body = self.fixed_card_body(
@@ -743,8 +654,6 @@ class ScoundrelApp(App[None]):
         )
         body = self.fixed_card_body(parts, card_width, card_height)
         border = self.selection_border_style(card) if selected else self.card_border_style(card)
-        if pending:
-            border = f"bold {PARCHMENT_BRIGHT}"
         title = f" {index + 1} {'◆' if selected else ' '} "
         return Panel(
             body,
@@ -810,22 +719,11 @@ class ScoundrelApp(App[None]):
                 no_wrap=True,
                 overflow="ellipsis",
             )
-        if self.state.can_use_weapon(card) and self.state.weapon:
-            damage = max(0, card.value - self.state.weapon.value)
-            style = self.monster_damage_style(card)
-            return Text.assemble(
-                ("DMG ", style if style.startswith("bold") else f"bold {style}"),
-                (str(damage), style if style.startswith("bold") else f"bold {style}"),
-                ("  weapon", CARD_META),
-                no_wrap=True,
-                overflow="ellipsis",
-            )
-        style = self.monster_damage_style(card)
-        value_style = style if style.startswith("bold") else f"bold {style}"
+        style = f"bold {self.monster_damage_style(card)}"
         return Text.assemble(
-            ("DMG ", value_style),
-            (str(card.value), value_style),
-            ("  bare", CARD_META),
+            ("DMG ", style),
+            (str(self.default_card_damage(card)), style),
+            ("  weapon" if self.state.can_use_weapon(card) else "  bare", CARD_META),
             no_wrap=True,
             overflow="ellipsis",
         )
@@ -863,14 +761,6 @@ class ScoundrelApp(App[None]):
         elif self.state.game_over:
             result = "Escaped" if self.state.won else "Fell in the dungeon"
             text = Text(f"{result}. Score {self.state.score}.", style=CONFIRM_TEXT)
-        elif self.state.pending_monster_slot is not None:
-            card = self.state.room[self.state.pending_monster_slot]
-            assert card is not None
-            damage = max(0, card.value - (self.state.weapon.value if self.state.weapon else 0))
-            text = Text(
-                f"FIGHT {card.title}: W damage {damage}, B damage {card.value}. Esc cancels.",
-                style=f"bold {PARCHMENT_TEXT}",
-            )
         elif warning:
             text = Text(warning, style=f"bold {WARNING_RED}")
         elif self.state.log:
@@ -902,86 +792,12 @@ class ScoundrelApp(App[None]):
         )
         return Align.center(shortcuts, vertical="middle")
 
-    def render_prompt(self) -> RenderableType:
-        shortcut_hint = Group(
-            Text("1-4 / Enter  take", style="#7a6548"),
-            Text("← / →        select", style="#6d5940"),
-            Text("A            avoid", style="#6d5940"),
-            Text("W / B        weapon / bare", style="#6d5940"),
-            Text(f"P            art: {'pixel' if self.pixel_art else 'portrait'}", style="#6d5940"),
-            Text("N            new", style="#6d5940"),
-            Text("Q            quit", style="#6d5940"),
-        )
-        warning = self.selected_warning()
-        warning_line = Text(warning, style="bold #f05d4f") if warning else Text("")
-        if self.state.confirm_new_game:
-            return Panel(
-                Group(
-                    Text("Start a new game? Press N again to confirm.", style="bold #f8d27d"),
-                    Text("Any other gameplay key cancels.", style="#9f8664"),
-                    Text(""),
-                    shortcut_hint,
-                ),
-                border_style="#f8d27d",
-                title="HELP",
-            )
-        if self.state.confirm_quit:
-            return Panel(
-                Group(
-                    Text("Quit Scoundrel? Press Q again to confirm.", style="bold #f8d27d"),
-                    Text("Any gameplay key cancels.", style="#9f8664"),
-                    Text(""),
-                    shortcut_hint,
-                ),
-                border_style="#f8d27d",
-                title="HELP",
-            )
-        if self.state.game_over:
-            result = "ESCAPED" if self.state.won else "FELL IN THE DARK"
-            return Panel(
-                Group(
-                    Text(f"{result}  Score {self.state.score}.", style="bold #f8d27d"),
-                    Text(""),
-                    shortcut_hint,
-                ),
-                border_style="#f8d27d",
-                title="HELP",
-            )
-        if self.state.pending_monster_slot is not None:
-            card = self.state.room[self.state.pending_monster_slot]
-            assert card is not None
-            damage = max(0, card.value - (self.state.weapon.value if self.state.weapon else 0))
-            return Panel(
-                Group(
-                    Text(
-                        f"{card.title}: W uses weapon for {damage} damage, B fights bare for {card.value}.",
-                        style=f"bold {PARCHMENT_BRIGHT}",
-                    ),
-                    Text(""),
-                    shortcut_hint,
-                ),
-                border_style=PARCHMENT_BRIGHT,
-                title="HELP",
-            )
-        left = 3 - self.state.turn_taken
-        avoid = "available" if not self.state.avoided_last_room and self.state.turn_taken == 0 else "locked"
-        return Panel(
-            Group(
-                Text(f"Take {left} more card(s). Avoid room: {avoid}.", style="#f2dfb2"),
-                warning_line,
-                Text(""),
-                shortcut_hint,
-            ),
-            border_style="#604c37",
-            title="HELP",
-        )
-
     def selected_warning(self) -> str:
         card = self.state.room[self.state.selected_slot]
         if not card or card.kind != "Monster":
             return ""
         default_uses_weapon = self.state.can_use_weapon(card)
-        damage = max(0, card.value - self.state.weapon.value) if default_uses_weapon and self.state.weapon else card.value
+        damage = self.default_card_damage(card)
         if damage >= self.state.health:
             method = "with weapon" if default_uses_weapon else "barehanded"
             return f"LETHAL {card.title}: {damage} damage {method}."
@@ -989,18 +805,6 @@ class ScoundrelApp(App[None]):
             return f"BAREHAND LETHAL {card.title}: {card.value} damage."
         return ""
 
-    def render_log(self) -> RenderableType:
-        lines = [Text(line, style="#d2b98d") for line in self.state.log[-6:]]
-        return Panel(Group(*lines), title="TABLE TALK", border_style="#604c37")
-
-    def render_dungeon(self) -> RenderableType:
-        room_count = sum(card is not None for card in self.state.room)
-        body = Group(
-            Text(f"Dungeon {len(self.state.dungeon):>2}", style="bold #f8d27d"),
-            Text(f"Room    {room_count:>2}", style="#d2b98d"),
-            Text(f"Discard {len(self.state.discard):>2}", style="#8e7151"),
-        )
-        return Panel(body, title="PILES", border_style="#7d6244")
 
 def main() -> None:
     ScoundrelApp().run()

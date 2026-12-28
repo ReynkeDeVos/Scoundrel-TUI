@@ -10,28 +10,28 @@ from textual_image._terminal import CellSize
 from textual_image.renderable import tgp
 
 from scoundrel_tui import artwork
-from scoundrel_tui.app import (
-    Card,
+from scoundrel_tui.artwork import (
+    asset_for,
     BARE_HANDS_IMAGE,
-    DEATH_STORY_IMAGES,
-    ENTRY_STORY_IMAGES,
-    GameState,
+    cached_terminal_image,
+    fitted_image,
+    is_pixel_asset,
     MONSTER_PORTRAITS,
     PIXEL_MONSTER_PORTRAITS,
     PIXEL_POTION_IMAGES,
     PIXEL_WEAPON_IMAGES,
     POTION_IMAGES,
-    ScoundrelApp,
-    STORY_IMAGES,
-    Suit,
     WEAPON_IMAGES,
+)
+from scoundrel_tui.config import (
+    DEATH_STORY_IMAGES,
+    ENTRY_STORY_IMAGES,
+    STORY_IMAGES,
     WELCOME_MESSAGES,
     WIN_STORY_IMAGES,
-    asset_for,
-    cached_terminal_image,
-    fitted_image,
-    is_pixel_asset,
 )
+from scoundrel_tui.game import Card, GameState, Suit
+from scoundrel_tui.tui import ScoundrelApp
 
 
 def required_asset(card: Card, *, pixel: bool = False) -> Path:
@@ -237,9 +237,9 @@ def test_story_overlay_images_use_folder_pools_and_stay_stable(monkeypatch: Monk
     assert app.overlay_image("welcome") in set(ENTRY_STORY_IMAGES)
 
     app.set_overlay("death")
-    death_image = app.death_overlay_image()
+    death_image = app.overlay_image("death")
     assert death_image in set(DEATH_STORY_IMAGES)
-    assert {app.death_overlay_image() for _ in range(10)} == {death_image}
+    assert {app.overlay_image("death") for _ in range(10)} == {death_image}
 
     app.set_overlay("win")
     assert app.overlay_image("win") in set(WIN_STORY_IMAGES)
@@ -303,8 +303,8 @@ def test_welcome_overlay_teaches_without_popups(monkeypatch: MonkeyPatch) -> Non
 def test_overlay_action_keys_use_footer_style() -> None:
     app = ScoundrelApp()
 
-    for source in ["[Enter] begin   [Q] quit", "[N] new run   [Q] quit"]:
-        action = app.overlay_action_text(source)
+    for kind, source in [("welcome", "[Enter] begin   [Q] quit"), ("death", "[N] new run   [Q] quit")]:
+        action = app.overlay_action_text(kind)
 
         assert action.plain == source
         assert "#9e8454" in {str(span.style) for span in action.spans}
@@ -349,12 +349,12 @@ def test_enter_does_not_cycle_game_over_overlay_image(monkeypatch: MonkeyPatch) 
     app = ScoundrelApp()
     app.refresh_board = lambda: None
     app.set_overlay("death")
-    image = app.death_overlay_image()
+    image = app.overlay_image("death")
 
     app.action_take_selected()
 
     assert app.overlay == "death"
-    assert app.death_overlay_image() == image
+    assert app.overlay_image("death") == image
 
 
 def test_welcome_overlay_is_initial_and_enter_dismisses_it() -> None:
@@ -770,7 +770,6 @@ def test_cancelled_confirmations_disappear() -> None:
     app = ScoundrelApp()
     app.set_overlay(None)
     app.refresh_board = lambda: None
-    app.refresh_selection = lambda: None
     console = Console(width=200, record=True)
 
     for ask in (app.request_quit, app.action_new_game):
@@ -790,3 +789,15 @@ def test_n_on_the_welcome_screen_starts_a_game() -> None:
 
     assert app.overlay is None
     assert not app.state.confirm_new_game
+
+
+def test_empty_slot_text_is_centered() -> None:
+    app = ScoundrelApp()
+    set_app_size(app, Size(220, 60))
+    console = Console(width=80, record=True)
+
+    console.print(app.card_panel(0, None))
+    line = next(line.rstrip() for line in console.export_text().splitlines() if "empty" in line)
+
+    left, right = line.strip("│").split("empty")
+    assert abs(len(left) - len(right)) <= 1
