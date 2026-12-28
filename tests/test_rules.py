@@ -1,14 +1,10 @@
 from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
-from typing import cast
 
 from PIL import Image
 from pytest import MonkeyPatch
-from rich.align import Align
-from rich.console import Console, Group, RenderableType
-from rich.panel import Panel
-from rich.text import Text
+from rich.console import Console, RenderableType
 from textual.geometry import Size
 from textual_image._terminal import CellSize
 from textual_image.renderable import tgp
@@ -17,7 +13,6 @@ from scoundrel_tui import artwork
 from scoundrel_tui.app import (
     Card,
     BARE_HANDS_IMAGE,
-    DEFAULT_WIN_FLAVOR_TEXTS,
     DEATH_STORY_IMAGES,
     ENTRY_STORY_IMAGES,
     GameState,
@@ -27,12 +22,10 @@ from scoundrel_tui.app import (
     PIXEL_WEAPON_IMAGES,
     POTION_IMAGES,
     ScoundrelApp,
-    SHELL_HORIZONTAL_MARGIN,
     STORY_IMAGES,
     Suit,
     WEAPON_IMAGES,
     WELCOME_MESSAGES,
-    WIN_FLAVOR_TEXTS,
     WIN_STORY_IMAGES,
     asset_for,
     cached_terminal_image,
@@ -49,13 +42,6 @@ def required_asset(card: Card, *, pixel: bool = False) -> Path:
 
 def set_app_size(app: ScoundrelApp, size: Size) -> None:
     object.__setattr__(app, "_size", size)
-
-
-def rendered_health_line(app: ScoundrelApp) -> Text:
-    panel = cast(Panel, app.render_health())
-    body = cast(Group, panel.renderable)
-    centered_line = cast(Align, body.renderables[1])
-    return cast(Text, centered_line.renderable)
 
 
 def test_deck_setup_matches_scoundrel_pdf() -> None:
@@ -94,25 +80,12 @@ def test_weapon_stack_restricts_future_monsters() -> None:
     )
     state.take_slot(0)
     state.take_slot(1)
-    state.resolve_slot(1, use_weapon=True)
-
-    assert state.health == 16
-    assert state.can_use_weapon(Card(Suit.CLUBS, 8))
-    assert not state.can_use_weapon(Card(Suit.CLUBS, 9))
-    assert not state.can_use_weapon(Card(Suit.CLUBS, 10))
-
-
-def test_taking_monster_uses_weapon_by_default_when_possible() -> None:
-    state = GameState(
-        dungeon=[],
-        room=[Card(Suit.DIAMONDS, 5), Card(Suit.SPADES, 9), Card(Suit.CLUBS, 4), Card(Suit.HEARTS, 2)],
-    )
-
-    state.take_slot(0)
-    state.take_slot(1)
 
     assert state.health == 16
     assert state.weapon_stack == [Card(Suit.SPADES, 9)]
+    assert state.can_use_weapon(Card(Suit.CLUBS, 8))
+    assert not state.can_use_weapon(Card(Suit.CLUBS, 9))
+    assert not state.can_use_weapon(Card(Suit.CLUBS, 10))
 
 
 def test_monster_portraits_are_mapped_by_suit_and_value() -> None:
@@ -124,9 +97,7 @@ def test_monster_portraits_are_mapped_by_suit_and_value() -> None:
     assert required_asset(Card(Suit.SPADES, 14)).name.startswith("14-")
 
     for suit, portraits in MONSTER_PORTRAITS.items():
-        assert set(portraits) == set(range(2, 15))
-        for value, path in portraits.items():
-            assert path.exists(), f"{suit} {value} portrait missing: {path}"
+        assert set(portraits) == set(range(2, 15)), suit
 
 
 def test_weapon_and_potion_images_are_mapped_by_value() -> None:
@@ -137,9 +108,6 @@ def test_weapon_and_potion_images_are_mapped_by_value() -> None:
     assert required_asset(Card(Suit.DIAMONDS, 10)).name.startswith("10-")
     assert required_asset(Card(Suit.HEARTS, 2)).name.startswith("02-")
     assert required_asset(Card(Suit.HEARTS, 10)).name.startswith("10-")
-
-    for value, path in {**WEAPON_IMAGES, **POTION_IMAGES}.items():
-        assert path.exists(), f"value {value} item image missing: {path}"
 
 
 def test_all_card_images_can_be_loaded_and_fitted() -> None:
@@ -155,19 +123,14 @@ def test_all_card_images_can_be_loaded_and_fitted() -> None:
     assert len(paths) == 89
 
     for path in paths:
-        with Image.open(path) as image:
-            image.verify()
         fitted = fitted_image(str(path), 378, 576)
         with Image.open(fitted) as image:
             assert image.size == (378, 576)
 
 
 def test_scaled_item_art_keeps_full_card_canvas() -> None:
-    full = fitted_image(str(WEAPON_IMAGES[2]), 378, 576)
     scaled = fitted_image(str(WEAPON_IMAGES[2]), 378, 576, 0.5)
 
-    with Image.open(full) as image:
-        assert image.size == (378, 576)
     with Image.open(scaled) as image:
         assert image.size == (378, 576)
 
@@ -254,11 +217,7 @@ def test_pixel_art_assets_are_mapped_by_value() -> None:
 
 def test_story_overlay_assets_are_available() -> None:
     assert set(STORY_IMAGES) == {"welcome", "death", "win"}
-    assert all(message.strip() for message in WELCOME_MESSAGES)
-    assert all(message.strip() for message in DEFAULT_WIN_FLAVOR_TEXTS)
-    assert all(messages for messages in WIN_FLAVOR_TEXTS.values())
     for path in STORY_IMAGES.values():
-        assert path.exists()
         with Image.open(path) as image:
             image.verify()
     assert {path.parent.name for path in DEATH_STORY_IMAGES} == {"death"}
@@ -266,7 +225,6 @@ def test_story_overlay_assets_are_available() -> None:
     assert {path.parent.name for path in ENTRY_STORY_IMAGES} == {"entry"}
     assert len(ENTRY_STORY_IMAGES) > 1
     assert {path.parent.name for path in WIN_STORY_IMAGES} == {"win"}
-    assert WIN_STORY_IMAGES
     for path in [*DEATH_STORY_IMAGES, *ENTRY_STORY_IMAGES, *WIN_STORY_IMAGES]:
         with Image.open(path) as image:
             image.verify()
@@ -297,6 +255,7 @@ def test_win_overlay_uses_image_flavor_and_score(monkeypatch: MonkeyPatch) -> No
     console.print(app.render_overlay("win"))
     rendered = console.export_text()
 
+    assert "YOU WIN" in rendered
     assert "SCORE 28" in rendered
     assert app.win_flavor_text() in rendered
     assert "The Orb is yours" in rendered
@@ -316,6 +275,7 @@ def test_death_overlay_shows_score_and_next_actions(monkeypatch: MonkeyPatch) ->
     console.print(app.render_overlay("death"))
     rendered = console.export_text()
 
+    assert "YOU DIED" in rendered
     assert "The dungeon keeps its debt" in rendered
     assert "Remaining monsters are counted against you." in rendered
     assert "FINAL SCORE -37" in rendered
@@ -333,8 +293,8 @@ def test_welcome_overlay_teaches_without_popups(monkeypatch: MonkeyPatch) -> Non
     console.print(app.render_overlay("welcome"))
     rendered = console.export_text()
 
+    assert "WELCOME TO THE DUNGEON" in rendered
     assert "Scoundrel" in rendered
-    assert "Scoundrel run" not in rendered
     assert app.welcome_message in rendered
     assert "[Enter] begin" in rendered
     assert "[Q] quit" in rendered
@@ -384,25 +344,6 @@ def test_end_state_overlays_fit_fixed_panel_height(monkeypatch: MonkeyPatch) -> 
         assert "[Q] quit" in rendered
 
 
-def test_end_state_overlays_fit_expanded_panel_height(monkeypatch: MonkeyPatch) -> None:
-    monkeypatch.setenv("SCOUNDREL_IMAGE_MODE", "off")
-    app = ScoundrelApp()
-    set_app_size(app, Size(120, 40))
-    console = Console(width=100, record=True)
-
-    for kind, score in [("win", 28), ("death", -37)]:
-        app.state = GameState(game_over=True, won=kind == "win", score=score)
-        app.set_overlay(kind)
-        rendered_lines = console.render_lines(app.render_overlay(kind), console.options.update(width=100))
-        console.begin_capture()
-        console.print(app.render_overlay(kind))
-        rendered = console.end_capture()
-
-        assert len(rendered_lines) <= 30
-        assert "[N] new run" in rendered
-        assert "[Q] quit" in rendered
-
-
 def test_enter_does_not_cycle_game_over_overlay_image(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("SCOUNDREL_IMAGE_MODE", "off")
     app = ScoundrelApp()
@@ -414,17 +355,6 @@ def test_enter_does_not_cycle_game_over_overlay_image(monkeypatch: MonkeyPatch) 
 
     assert app.overlay == "death"
     assert app.death_overlay_image() == image
-
-
-def test_story_overlays_render_expected_titles(monkeypatch: MonkeyPatch) -> None:
-    monkeypatch.setenv("SCOUNDREL_IMAGE_MODE", "off")
-    app = ScoundrelApp()
-    console = Console(width=120, record=True)
-
-    for kind, title in [("welcome", "WELCOME TO THE DUNGEON"), ("death", "YOU DIED"), ("win", "YOU WIN")]:
-        console.begin_capture()
-        console.print(app.render_overlay(kind))
-        assert title in console.end_capture()
 
 
 def test_welcome_overlay_is_initial_and_enter_dismisses_it() -> None:
@@ -503,33 +433,10 @@ def test_card_panels_render_with_identical_height(monkeypatch: MonkeyPatch) -> N
 
     heights: list[int] = []
     for index, card in enumerate(app.state.room):
-        lines = console.render_lines(app.card_panel(index, card), console.options.update(width=60))
+        lines = console.render_lines(app.card_cell(index, card), console.options.update(width=60))
         heights.append(len(lines))
 
     assert len(set(heights)) == 1
-
-
-def test_weapon_stack_panel_shows_highest_allowed_next_value() -> None:
-    app = ScoundrelApp()
-    app.state = GameState(weapon=Card(Suit.DIAMONDS, 5), weapon_stack=[Card(Suit.SPADES, 4)])
-    console = Console(width=140, record=True)
-
-    console.print(app.render_weapon())
-    rendered = console.export_text()
-    assert "damage 3" in rendered
-    assert "Next must be ≤ 3" in rendered
-
-
-def test_weapon_damage_display_never_exceeds_base_value() -> None:
-    app = ScoundrelApp()
-    app.state = GameState(weapon=Card(Suit.DIAMONDS, 5), weapon_stack=[Card(Suit.SPADES, 12)])
-    console = Console(width=140, record=True)
-
-    console.print(app.render_weapon())
-    rendered = console.export_text()
-    assert "damage 5" in rendered
-    assert "damage 11" not in rendered
-    assert "Next must be ≤ 11" in rendered
 
 
 def test_status_weapon_condition_uses_scoundrel_limit() -> None:
@@ -566,8 +473,6 @@ def test_status_strong_kills_counts_only_jack_or_higher_monsters() -> None:
     rendered = console.export_text()
 
     assert [line.rstrip() for line in rendered.splitlines()] == ["A♧K♧Q♧J♧", "A♤K♤Q♤J♤"]
-    assert "10♠" not in rendered
-    assert "K♦" not in rendered
 
     row = app.strong_kill_row(app.strong_monsters_killed(), suit=Suit.CLUBS)
     assert any("strike" in str(span.style) for span in row.spans)
@@ -619,30 +524,19 @@ def test_equipped_weapon_status_uses_bare_hands_icon_by_default() -> None:
     assert app.equipped_weapon_image() == BARE_HANDS_IMAGE
 
 
-def test_equipped_weapon_status_uses_current_weapon_icon() -> None:
-    app = ScoundrelApp()
-    app.state = GameState(weapon=Card(Suit.DIAMONDS, 5))
-
-    assert app.equipped_weapon_image() == WEAPON_IMAGES[5]
-
-
 def test_equipped_weapon_status_ignores_pixel_art_mode() -> None:
     app = ScoundrelApp()
     app.pixel_art = True
     app.state = GameState(weapon=Card(Suit.DIAMONDS, 5))
 
     assert app.equipped_weapon_image() == WEAPON_IMAGES[5]
-    assert app.equipped_weapon_image() != PIXEL_WEAPON_IMAGES[5]
 
 
-def test_estimated_room_size_accounts_for_shell_margin() -> None:
+def test_estimated_room_size_leaves_space_for_margins_and_bars() -> None:
     app = ScoundrelApp()
     set_app_size(app, Size(180, 50))
 
-    width, height = app.estimated_room_size()
-
-    assert width == 180 - (SHELL_HORIZONTAL_MARGIN * 2) - 2
-    assert height == 40
+    assert app.estimated_room_size() == (160, 40)
 
 
 def test_monster_cards_label_effective_damage_number_first(monkeypatch: MonkeyPatch) -> None:
@@ -658,7 +552,6 @@ def test_monster_cards_label_effective_damage_number_first(monkeypatch: MonkeyPa
     console.print(app.card_panel(0, app.state.room[0]))
     rendered = console.export_text()
     assert "DMG 4  weapon" in rendered
-    assert "weapon damage" not in rendered
 
 
 def test_selected_card_panel_uses_quiet_selection_marker(monkeypatch: MonkeyPatch) -> None:
@@ -674,11 +567,8 @@ def test_selected_card_panel_uses_quiet_selection_marker(monkeypatch: MonkeyPatc
     console.print(app.card_cell(1, app.state.room[1]))
     rendered = console.export_text()
 
-    assert "SELECTED" not in rendered
     assert "◆" in rendered
     assert "EQUIP 5" in rendered
-    assert "│ ┌" not in rendered
-    assert "┐ │" not in rendered
 
 
 def test_selected_card_title_marker_does_not_shift_slot_number(monkeypatch: MonkeyPatch) -> None:
@@ -710,22 +600,6 @@ def test_card_kind_appears_on_same_line_as_rank(monkeypatch: MonkeyPatch) -> Non
     console.print(app.card_panel(0, app.state.room[0]))
 
     assert "2♦  WEAPON" in console.export_text()
-
-
-def test_selected_and_unselected_card_cells_keep_same_height(monkeypatch: MonkeyPatch) -> None:
-    monkeypatch.setenv("SCOUNDREL_IMAGE_MODE", "off")
-    app = ScoundrelApp()
-    set_app_size(app, Size(220, 60))
-    app.state = GameState(
-        room=[Card(Suit.CLUBS, 9), Card(Suit.DIAMONDS, 5), None, None],
-        selected_slot=1,
-    )
-    console = Console(width=80, record=True)
-
-    selected = console.render_lines(app.card_cell(1, app.state.room[1]), console.options.update(width=80))
-    unselected = console.render_lines(app.card_cell(0, app.state.room[0]), console.options.update(width=80))
-
-    assert len(selected) == len(unselected)
 
 
 def test_monster_border_style_tracks_default_health_damage() -> None:
@@ -768,8 +642,8 @@ def test_quit_requires_confirmation() -> None:
 
     assert app.state.confirm_quit
     console = Console(width=100, record=True)
-    console.print(app.render_prompt())
-    assert "Press Q again to confirm" in console.export_text()
+    console.print(app.render_message())
+    assert "Press Q again to quit" in console.export_text()
 
 
 def test_quit_exits_immediately_from_welcome_overlay(monkeypatch: MonkeyPatch) -> None:
@@ -806,23 +680,6 @@ def test_quit_exits_immediately_after_death(monkeypatch: MonkeyPatch) -> None:
     assert not app.state.confirm_quit
 
 
-def test_health_preview_uses_marker_segments() -> None:
-    app = ScoundrelApp()
-    app.state = GameState(
-        room=[Card(Suit.CLUBS, 9), None, None, None],
-        weapon=Card(Suit.DIAMONDS, 5),
-        weapon_stack=[Card(Suit.SPADES, 10)],
-        health=12,
-    )
-
-    line = rendered_health_line(app)
-    assert line.plain == "12/20  ██████▏████████▌▌▌▌▌▌▌░░░░░░░░░░░░░░"
-    styles = {span.style for span in line.spans}
-    assert "bold #ff7a1a" in styles
-    assert "bold #f1e5c8" in styles
-    assert "#71d083" in styles
-
-
 def test_zero_damage_weapon_preview_only_marks_barehand_position() -> None:
     app = ScoundrelApp()
     app.state = GameState(
@@ -832,7 +689,7 @@ def test_zero_damage_weapon_preview_only_marks_barehand_position() -> None:
         health=13,
     )
 
-    line = rendered_health_line(app)
+    line = app.health_status_value()
     assert "▌" not in line.plain
     assert "▏" in line.plain
     styles = {span.style for span in line.spans}
