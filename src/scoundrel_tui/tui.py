@@ -177,6 +177,8 @@ class ScoundrelApp(App[None]):
         self.refresh_board()
         self.call_after_refresh(self.refresh_board)
         self.set_timer(0.05, self.refresh_board)
+        # Get the first room ready behind the welcome screen, once that is visible.
+        self.set_timer(0.1, self.draw_board)
 
     def on_resize(self, event: events.Resize) -> None:
         self.refresh_board()
@@ -307,17 +309,19 @@ class ScoundrelApp(App[None]):
     def refresh_board(self) -> None:
         if self.state.game_over:
             self.set_overlay("win" if self.state.won else "death")
-        self.query_one("#status", Static).update(self.render_status())
-        self.query_one("#room", Static).update(self.render_room())
-        self.query_one("#message", Static).update(self.render_message())
-        self.query_one("#footer", Static).update(self.render_footer())
+        # An overlay covers the whole screen, so nothing of the board can be seen behind it.
+        if not self.overlay:
+            self.draw_board()
         self.refresh_overlay()
 
-    def refresh_selection(self) -> None:
+    def draw_board(self) -> None:
         self.query_one("#status", Static).update(self.render_status())
         self.query_one("#room", Static).update(self.render_room())
         self.query_one("#message", Static).update(self.render_message())
         self.query_one("#footer", Static).update(self.render_footer())
+
+    def refresh_selection(self) -> None:
+        self.draw_board()
         self.refresh_overlay()
 
     def refresh_overlay(self) -> None:
