@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from base64 import b64encode
 from functools import lru_cache
 from pathlib import Path
 
@@ -125,20 +126,38 @@ def env_int(name: str, default: int) -> int:
         return default
 
 
-def fitted_image(path: str, width_px: int, height_px: int, content_scale: float = 1.0, *, sharp: bool = False) -> Path:
+def fitted_image(
+    path: str,
+    width_px: int,
+    height_px: int,
+    content_scale: float = 1.0,
+    *,
+    sharp: bool = False,
+    output_size: tuple[int, int] | None = None,
+) -> Path:
     source = Path(path)
     source_mtime_ns = source.stat().st_mtime_ns
     scale_id = int(content_scale * 100)
     sharp_id = 1 if sharp else 0
-    return _fitted_image_cached(str(source), width_px, height_px, scale_id, sharp_id, source_mtime_ns)
+    output_size = output_size or (width_px, height_px)
+    return _fitted_image_cached(str(source), width_px, height_px, scale_id, sharp_id, output_size, source_mtime_ns)
 
 
 @lru_cache(maxsize=512)
-def _fitted_image_cached(path: str, width_px: int, height_px: int, scale_id: int, sharp_id: int, source_mtime_ns: int) -> Path:
+def _fitted_image_cached(
+    path: str,
+    width_px: int,
+    height_px: int,
+    scale_id: int,
+    sharp_id: int,
+    output_size: tuple[int, int],
+    source_mtime_ns: int,
+) -> Path:
     source = Path(path)
     source_id = str(source.relative_to(ROOT) if source.is_relative_to(ROOT) else source).replace("/", "__")
     resample_id = "nearest" if sharp_id else "smooth"
-    target = ART_CACHE / f"{source_id}-{width_px}x{height_px}-s{scale_id}-{resample_id}.png"
+    resized_id = "" if output_size == (width_px, height_px) else f"-to{output_size[0]}x{output_size[1]}"
+    target = ART_CACHE / f"{source_id}-{width_px}x{height_px}-s{scale_id}-{resample_id}{resized_id}.png"
     if target.exists() and target.stat().st_mtime >= source.stat().st_mtime:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -151,24 +170,53 @@ def _fitted_image_cached(path: str, width_px: int, height_px: int, scale_id: int
         fitted = ImageOps.contain(image, (fit_width, fit_height), resample)
     canvas = Image.new("RGBA", (width_px, height_px), (0, 0, 0, 0))
     canvas.alpha_composite(fitted, ((width_px - fitted.width) // 2, (height_px - fitted.height) // 2))
-    canvas.save(target)
+    if resized_id:
+        canvas = canvas.resize(output_size)
+    # The file is sent to the terminal as it is, so a half-written one must never get the final name.
+    partial = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    canvas.save(partial, format="PNG", compress_level=2)
+    partial.replace(target)
     return target
+
+
+class StoredKittyImage(tgp.Image):
+    """A Kitty image that sends the stored PNG file instead of unpacking, resizing and compressing it on every run."""
+
+    def __init__(self, path: str, width: int, height: int, fit_size: tuple[int, int], content_scale: float) -> None:
+        # The parent would load the whole picture; with a fixed width and height it only needs some image.
+        super().__init__(Image.new("RGBA", (1, 1)), width=width, height=height)
+        self._path = path
+        self._fit_size = fit_size
+        self._content_scale = content_scale
+
+    def _send_image_to_terminal(self, width: int, height: int) -> None:
+        stored = fitted_image(
+            self._path,
+            *self._fit_size,
+            self._content_scale,
+            sharp=is_pixel_asset(Path(self._path)),
+            output_size=(width, height),
+        )
+        payload = b64encode(stored.read_bytes()).decode("ascii")
+        self.terminal_image_id = next(tgp.Image._image_id_counter)
+        for start in range(0, len(payload), 4096):
+            more = start + 4096 < len(payload)
+            tgp._send_tgp_message(
+                i=self.terminal_image_id, m=int(more), f=100, payload=payload[start : start + 4096], q=2
+            )
 
 
 def card_image(path: Path | None, width: int = 18, height: int = 11, content_scale: float = 1.0) -> RenderableType:
     if path is None or image_mode() == "off":
         return Text("")
     cell_width_px, cell_height_px = image_cell_pixels()
-    fitted = fitted_image(
-        str(path),
-        width * cell_width_px,
-        height * cell_height_px,
-        content_scale,
-        sharp=is_pixel_asset(path),
-    )
+    fit_size = (width * cell_width_px, height * cell_height_px)
     mode = image_mode()
+    if mode in {"kitty", "tgp"}:
+        return cached_terminal_image(str(path), mode, width, height, path.stat().st_mtime_ns, fit_size, content_scale)
+    fitted = fitted_image(str(path), *fit_size, content_scale, sharp=is_pixel_asset(path))
     fitted_mtime_ns = fitted.stat().st_mtime_ns
-    return cached_terminal_image(str(fitted), mode, width, height, fitted_mtime_ns)
+    return cached_terminal_image(str(fitted), mode, width, height, fitted_mtime_ns, fit_size, content_scale)
 
 
 def is_pixel_asset(path: Path) -> bool:
@@ -176,10 +224,18 @@ def is_pixel_asset(path: Path) -> bool:
 
 
 @lru_cache(maxsize=512)
-def cached_terminal_image(path: str, mode: str, width: int, height: int, fitted_mtime_ns: int) -> RenderableType:
-    fitted = Path(path)
+def cached_terminal_image(
+    path: str,
+    mode: str,
+    width: int,
+    height: int,
+    mtime_ns: int,
+    fit_size: tuple[int, int],
+    content_scale: float,
+) -> RenderableType:
     if mode in {"kitty", "tgp"}:
-        return tgp.Image(fitted, width=width, height=height)
+        return StoredKittyImage(path, width, height, fit_size, content_scale)
+    fitted = Path(path)
     if mode == "sixel":
         return sixel.Image(fitted, width=width, height=height)
     return halfcell.Image(fitted, width=width, height=height)
