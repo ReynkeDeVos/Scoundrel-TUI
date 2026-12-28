@@ -409,6 +409,19 @@ def test_welcome_overlay_is_initial_and_enter_dismisses_it() -> None:
     assert app.overlay is None
 
 
+def test_board_is_not_drawn_while_an_overlay_covers_it(monkeypatch: MonkeyPatch) -> None:
+    app = ScoundrelApp()
+    drawn: list[str] = []
+    monkeypatch.setattr(app, "draw_board", lambda: drawn.append("board"))
+    monkeypatch.setattr(app, "refresh_overlay", lambda: drawn.append("overlay"))
+
+    app.refresh_board()
+    assert drawn == ["overlay"]
+
+    app.action_take_selected()
+    assert drawn == ["overlay", "board", "overlay"]
+
+
 def test_only_one_potion_heals_per_room() -> None:
     state = GameState(
         dungeon=[Card(Suit.SPADES, 2), Card(Suit.CLUBS, 2), Card(Suit.DIAMONDS, 2)],
