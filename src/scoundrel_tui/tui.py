@@ -193,16 +193,12 @@ class ScoundrelApp(App[None]):
         self.refresh_board()
 
     def action_new_game(self) -> None:
-        if self.state.game_over:
-            self.state = GameState.fresh()
-            self.set_overlay(None)
-        elif self.state.confirm_new_game:
+        if self.state.game_over or self.overlay == "welcome" or self.state.confirm_new_game:
             self.state = GameState.fresh()
             self.set_overlay(None)
         else:
             self.state.confirm_new_game = True
             self.state.confirm_quit = False
-            self.state.log.append("Press N again to abandon this run and start a new game.")
         self.refresh_board()
 
     def action_move(self, delta: int) -> None:
@@ -295,7 +291,6 @@ class ScoundrelApp(App[None]):
         self.set_overlay(None)
         self.state.confirm_new_game = False
         self.state.confirm_quit = True
-        self.state.log.append("Press Q again to quit.")
         self.refresh_board()
 
     def on_key(self, event: events.Key) -> None:
@@ -886,7 +881,7 @@ class ScoundrelApp(App[None]):
 
     def render_footer(self) -> RenderableType:
         art = "pixel" if self.pixel_art else "portrait"
-        avoid = "open" if not self.state.avoided_last_room and self.state.turn_taken == 0 else "locked"
+        avoid = "open" if self.state.can_avoid else "locked"
         shortcuts = Text.assemble(
             ("[1-4]", COPPER_LABEL),
             (" take   ", QUIET_TEXT),
