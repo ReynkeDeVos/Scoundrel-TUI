@@ -206,7 +206,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12.2.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "textual", specifier = ">=8.2.4" },
-    { name = "textual-image", specifier = ">=0.12.0" },
+    { name = "textual-image", specifier = ">=0.13.2" },
 ]
 
 [package.metadata.requires-dev]

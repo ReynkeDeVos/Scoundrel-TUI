@@ -21,26 +21,7 @@ SUIT_GLYPHS = {
     Suit.HEARTS: "♥",
 }
 
-SUIT_STYLE = {
-    Suit.CLUBS: "monster",
-    Suit.SPADES: "monster",
-    Suit.DIAMONDS: "weapon",
-    Suit.HEARTS: "potion",
-}
-
 RANK_NAMES = {11: "J", 12: "Q", 13: "K", 14: "A"}
-
-
-def _card_list() -> list[Card]:
-    return []
-
-
-def _room_slots() -> list[Card | None]:
-    return [None, None, None, None]
-
-
-def _message_log() -> list[str]:
-    return []
 
 
 @dataclass(frozen=True)
@@ -64,18 +45,13 @@ class Card:
     def title(self) -> str:
         return f"{self.rank}{SUIT_GLYPHS[self.suit]}"
 
-    @property
-    def style(self) -> str:
-        return SUIT_STYLE[self.suit]
-
-
 @dataclass
 class GameState:
-    dungeon: list[Card] = field(default_factory=_card_list)
-    room: list[Card | None] = field(default_factory=_room_slots)
-    discard: list[Card] = field(default_factory=_card_list)
+    dungeon: list[Card] = field(default_factory=list[Card])
+    room: list[Card | None] = field(default_factory=lambda: [None, None, None, None])
+    discard: list[Card] = field(default_factory=list[Card])
     weapon: Card | None = None
-    weapon_stack: list[Card] = field(default_factory=_card_list)
+    weapon_stack: list[Card] = field(default_factory=list[Card])
     health: int = MAX_HEALTH
     turn_taken: int = 0
     used_potion: bool = False
@@ -85,11 +61,9 @@ class GameState:
     score: int = 0
     last_card: Card | None = None
     selected_slot: int = 0
-    pending_monster_slot: int | None = None
     confirm_new_game: bool = False
     confirm_quit: bool = False
-    banner_tick: int = 0
-    log: list[str] = field(default_factory=_message_log)
+    log: list[str] = field(default_factory=list[str])
 
     @classmethod
     def fresh(cls) -> GameState:
@@ -108,7 +82,6 @@ class GameState:
                 self.room[index] = self.dungeon.pop(0)
         self.turn_taken = 0
         self.used_potion = False
-        self.pending_monster_slot = None
         self.normalize_selection()
 
     def normalize_selection(self) -> None:
@@ -138,7 +111,7 @@ class GameState:
     def take_slot(self, slot: int) -> None:
         self.confirm_new_game = False
         self.confirm_quit = False
-        if self.game_over or self.pending_monster_slot is not None:
+        if self.game_over:
             return
         if slot < 0 or slot >= 4 or self.room[slot] is None:
             self.log.append("That place on the table is empty.")
@@ -148,14 +121,11 @@ class GameState:
         self.resolve_slot(slot, use_weapon=card.kind == "Monster" and self.can_use_weapon(card))
 
     def resolve_slot(self, slot: int, *, use_weapon: bool) -> None:
-        self.confirm_new_game = False
-        self.confirm_quit = False
         card = self.room[slot]
         if card is None:
             return
         self.room[slot] = None
         self.last_card = card
-        self.pending_monster_slot = None
         if card.kind == "Weapon":
             if self.weapon:
                 self.discard.append(self.weapon)
@@ -220,13 +190,3 @@ class GameState:
             ]
             self.score = self.health - sum(card.value for card in remaining_monsters)
             self.log.append(f"You fall. Final score: {self.score}.")
-
-
-__all__ = [
-    "Card",
-    "GameState",
-    "RANK_NAMES",
-    "SUIT_GLYPHS",
-    "SUIT_STYLE",
-    "Suit",
-]
