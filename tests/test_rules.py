@@ -1,10 +1,11 @@
+import asyncio
 import os
 from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
-from pytest import MonkeyPatch, TempPathFactory, fixture
+from pytest import MonkeyPatch, TempPathFactory, fixture, mark
 from rich.console import Console, RenderableType
 from textual.geometry import Size
 from textual_image._terminal import CellSize
@@ -522,6 +523,7 @@ def test_status_row_renders_as_two_lines_when_images_are_off(monkeypatch: Monkey
         room=[Card(Suit.CLUBS, 9), Card(Suit.DIAMONDS, 5), Card(Suit.HEARTS, 6), Card(Suit.SPADES, 4)],
         health=20,
     )
+    set_app_size(app, Size(140, 40))
     console = Console(width=140, record=True)
 
     console.print(app.render_status())
@@ -537,6 +539,48 @@ def test_status_row_renders_as_two_lines_when_images_are_off(monkeypatch: Monkey
     assert "A♤K♤Q♤J♤" in lines[2]
 
 
+@mark.parametrize("size", [(80, 24), (100, 30), (124, 34)])
+@mark.parametrize("start", [None, (160, 48)])
+def test_small_terminals_show_everything_needed_to_play(
+    monkeypatch: MonkeyPatch, start: tuple[int, int] | None, size: tuple[int, int]
+) -> None:
+    monkeypatch.setenv("SCOUNDREL_IMAGE_MODE", "off")
+
+    async def board() -> str:
+        app = ScoundrelApp()
+        async with app.run_test(size=start or size) as pilot:
+            await pilot.press("enter")
+            app.state = GameState(
+                dungeon=[Card(Suit.CLUBS, 2)] * 20,
+                room=[Card(Suit.CLUBS, 10), Card(Suit.HEARTS, 7), Card(Suit.DIAMONDS, 10), Card(Suit.SPADES, 14)],
+                weapon=Card(Suit.DIAMONDS, 5),
+                weapon_stack=[Card(Suit.CLUBS, 12)],
+            )
+            app.refresh_board()
+            if start:
+                await pilot.resize_terminal(*size)
+            await pilot.pause(0.1)
+            return "\n".join("".join(part.text for part in strip) for strip in app.screen._compositor.render_strips())
+
+    text = asyncio.run(board())
+
+    for part in ("20/20", "next ≤ 11", "A♧K♧Q♧J♧", "24", "10♣  MONSTER", "A♠  MONSTER", "7♥  POTION", "10♦  WEAPON"):
+        assert part in text
+    for part in ("DMG 5  weapon", "HEAL +0 / 7", "EQUIP 10", "DMG 14  bare", "─ W/B ─", "─ bare ─", "[Q] quit"):
+        assert part in text
+    assert text.count("─ take ─") == 2
+    assert text.count("┐") == text.count("┘") == 4
+
+
+def test_spent_potion_label_fits_the_smallest_card() -> None:
+    app = ScoundrelApp()
+    app.state = GameState(used_potion=True)
+    set_app_size(app, Size(80, 24))
+    card_width, _, _, _ = app.card_dimensions()
+
+    assert len(app.card_action_text(Card(Suit.HEARTS, 10))) <= card_width - 4
+
+
 def test_equipped_weapon_status_uses_bare_hands_icon_by_default() -> None:
     app = ScoundrelApp()
 
@@ -549,13 +593,6 @@ def test_equipped_weapon_status_ignores_pixel_art_mode() -> None:
     app.state = GameState(weapon=Card(Suit.DIAMONDS, 5))
 
     assert app.equipped_weapon_image() == WEAPON_IMAGES[5]
-
-
-def test_estimated_room_size_leaves_space_for_margins_and_bars() -> None:
-    app = ScoundrelApp()
-    set_app_size(app, Size(180, 50))
-
-    assert app.estimated_room_size() == (160, 40)
 
 
 def test_monster_cards_label_effective_damage_number_first(monkeypatch: MonkeyPatch) -> None:

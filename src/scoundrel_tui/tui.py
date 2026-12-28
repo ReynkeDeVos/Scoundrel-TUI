@@ -64,6 +64,9 @@ INACTIVE_MARK = "#4b4540"
 CARD_META = "#71685c"
 ACTION_TEXT = "#c6b9a2"
 CONFIRM_TEXT = "#c9a86a"
+NARROW_WIDTH = 124
+SHORT_LABELS_WIDTH = 108
+ROWS_AROUND_ROOM = 10
 OVERLAY_MIN_WIDTH = 82
 OVERLAY_MIN_HEIGHT = 24
 OVERLAY_MAX_WIDTH = 100
@@ -89,6 +92,10 @@ class ScoundrelApp(App[None]):
         margin: 0 __SHELL_HORIZONTAL_MARGIN__;
         padding: 1 0;
         layout: vertical;
+    }
+
+    .-narrow #shell {
+        margin: 0 1;
     }
 
     #overlay-host {
@@ -132,6 +139,8 @@ class ScoundrelApp(App[None]):
     ).replace("__PARCHMENT_TEXT__", PARCHMENT_TEXT).replace(
         "__OVERLAY_MIN_WIDTH__", str(OVERLAY_MIN_WIDTH)
     ).replace("__OVERLAY_MIN_HEIGHT__", str(OVERLAY_MIN_HEIGHT))
+
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (NARROW_WIDTH, "-wide")]
 
     BINDINGS = [
         Binding("1", "take(0)", "Slot 1"),
@@ -355,7 +364,7 @@ class ScoundrelApp(App[None]):
     def overlay_dimensions(self) -> tuple[int, int]:
         width = min(OVERLAY_MAX_WIDTH, max(OVERLAY_MIN_WIDTH, self.size.width - OVERLAY_EDGE_GUTTER))
         height = min(OVERLAY_MAX_HEIGHT, max(OVERLAY_MIN_HEIGHT, self.size.height - OVERLAY_VERTICAL_GUTTER))
-        return width, height
+        return min(width, self.size.width), height
 
     def overlay_copy(self, kind: str) -> tuple[str, str, str, str, str, str]:
         if kind == "welcome":
@@ -433,7 +442,8 @@ class ScoundrelApp(App[None]):
         return landscape_width, image_height
 
     def render_status(self) -> RenderableType:
-        table = Table.grid(expand=False, padding=(0, 6))
+        short = self.size.width < SHORT_LABELS_WIDTH
+        table = Table.grid(expand=False, padding=(0, 2 if short else 6))
         for _ in range(4):
             table.add_column(no_wrap=True)
         weapon = self.state.weapon.title if self.state.weapon else "Bare hands"
@@ -441,9 +451,9 @@ class ScoundrelApp(App[None]):
         remaining = len(self.state.dungeon) + sum(card is not None for card in self.state.room)
         table.add_row(
             self.status_section("Health", self.health_status_value()),
-            self.weapon_status_section(weapon, condition),
+            self.weapon_status_section(weapon, condition, short=short),
             self.status_section("Elite kills", self.strong_kills_status_value()),
-            self.status_section("Remaining cards", self.status_value(str(remaining), "#d8cdb9")),
+            self.status_section("Cards" if short else "Remaining cards", self.status_value(str(remaining), "#d8cdb9")),
         )
         return Align.center(table, vertical="middle")
 
@@ -454,13 +464,13 @@ class ScoundrelApp(App[None]):
         table.add_row(value)
         return table
 
-    def weapon_status_section(self, weapon: str, condition: str) -> RenderableType:
+    def weapon_status_section(self, weapon: str, condition: str, *, short: bool) -> RenderableType:
         table = Table.grid(expand=False, padding=(0, 1))
         for _ in range(2):
             table.add_column(no_wrap=True)
         table.add_row(
-            self.status_label("Equipped weapon"),
-            self.status_label("Weapon condition"),
+            self.status_label("Weapon" if short else "Equipped weapon"),
+            self.status_label("Condition" if short else "Weapon condition"),
         )
         table.add_row(
             self.weapon_status_value(weapon),
@@ -586,7 +596,7 @@ class ScoundrelApp(App[None]):
         card_width, _, _, _ = self.card_dimensions()
         table = Table.grid(expand=False, padding=(0, 1))
         for _ in range(4):
-            table.add_column(width=card_width + 4)
+            table.add_column(width=min(card_width + 4, self.widest_card()))
         cells = [self.card_cell(index, card) for index, card in enumerate(self.state.room)]
         table.add_row(*cells)
         return Align.center(table, vertical="middle")
@@ -596,26 +606,23 @@ class ScoundrelApp(App[None]):
         return self.card_panel(index, card, selected=selected)
 
     def card_dimensions(self) -> tuple[int, int, int, int]:
-        fallback_width, fallback_height = self.estimated_room_size()
-        try:
-            room_size = self.query_one("#room", Static).size
-            room_width, room_height = room_size.width, room_size.height
-            if room_width < 120 or room_height < 28:
-                room_width, room_height = fallback_width, fallback_height
-        except Exception:
-            room_width, room_height = fallback_width, fallback_height
+        # Taken from the window: while it is being resized, the room widget still has its old size.
+        room_width, room_height = self.shell_width(), self.size.height - ROWS_AROUND_ROOM
+        card_width = max(25, (room_width - 28) // 4)
+        card_height = min(max(24, room_height - 2), room_height)
 
-        room_inner_width = max(96, room_width - 2)
-        card_width = max(25, (room_inner_width - 26) // 4)
-        card_height = max(24, room_height - 2)
+        # Border, label and action text always stay visible; the picture gives way.
+        widest = self.widest_card()
+        image_width = max(1, min(max(15, card_width - 8), widest - 4))
+        image_height = max(1, min(max(10, card_height - 12), card_height - 4))
+        return min(card_width, widest), card_height, image_width, image_height
 
-        image_width = max(15, card_width - 8)
-        image_height = max(10, card_height - 12)
-        return card_width, card_height, image_width, image_height
+    def shell_width(self) -> int:
+        margin = 1 if self.size.width < NARROW_WIDTH else SHELL_HORIZONTAL_MARGIN
+        return self.size.width - margin * 2
 
-    def estimated_room_size(self) -> tuple[int, int]:
-        outer_width = self.size.width - (SHELL_HORIZONTAL_MARGIN * 2)
-        return max(96, outer_width - 2), max(26, self.size.height - 10)
+    def widest_card(self) -> int:
+        return (self.shell_width() - 3) // 4
 
     def card_panel(self, index: int, card: Card | None, *, selected: bool = False) -> RenderableType:
         card_width, card_height, image_width, image_height = self.card_dimensions()
@@ -704,7 +711,10 @@ class ScoundrelApp(App[None]):
     def card_action_text(self, card: Card) -> Text:
         if card.kind == "Potion":
             if self.state.used_potion:
-                return Text("SPENT  one potion per room", style=ACTION_TEXT, no_wrap=True, overflow="ellipsis")
+                label = "SPENT  one potion per room"
+                if len(label) > self.card_dimensions()[0] - 4:
+                    label = "SPENT  1/room"
+                return Text(label, style=ACTION_TEXT, no_wrap=True, overflow="ellipsis")
             healed = min(MAX_HEALTH - self.state.health, card.value)
             return Text.assemble(
                 ("HEAL ", f"bold {POTION_GREEN}"),
